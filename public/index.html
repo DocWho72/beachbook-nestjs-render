@@ -1,0 +1,140 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BeachBook — Render Demo</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial; margin: 0; }
+    header { padding: 12px 16px; border-bottom: 1px solid #eee; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+    #date { padding: 6px 8px; font-size: 14px; }
+    #mapWrap { display:flex; gap:24px; padding: 16px; }
+    #drawer { width: 340px; border-left: 1px solid #eee; padding: 16px; }
+    .badge { padding:2px 6px; border-radius: 4px; font-size: 12px; }
+    .free { background:#e8f5e9; color:#2e7d32; }
+    .held { background:#fff3e0; color:#ef6c00; }
+    .booked { background:#ffebee; color:#c62828; }
+    button { padding:10px 12px; border:0; border-radius:8px; cursor:pointer; }
+    input, select { padding:8px; width:100%; box-sizing:border-box; }
+    .row { margin-top:10px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div><strong>BeachBook</strong> — Render Free Demo</div>
+    <div>
+      Data: <input type="date" id="date">
+      <button id="refresh">Aggiorna</button>
+    </div>
+  </header>
+
+  <div id="mapWrap">
+    <div>
+      <svg viewBox="0 0 1200 800" id="beachMap" width="800" height="530">
+        <defs><circle id="umb" r="18"></circle></defs>
+        <rect x="0" y="0" width="1200" height="220" fill="#b3e5fc"></rect>
+        <rect x="0" y="220" width="1200" height="580" fill="#ffe0b2"></rect>
+        <g id="umbrellas"></g>
+      </svg>
+      <div style="padding:8px 0; font-size:14px;">
+        <span class="badge free">libero</span>
+        <span class="badge held">in opzione</span>
+        <span class="badge booked">prenotato</span>
+      </div>
+    </div>
+
+    <div id="drawer">
+      <div id="selected">Tocca un ombrellone…</div>
+      <div id="price" class="row"></div>
+      <div id="actions" style="display:none; margin-top:12px;">
+        <button id="btnHold">Blocca 10 min</button>
+        <div id="holdInfo" style="display:none; margin-top:10px;">
+          <div class="row">Nome <input id="custName"></div>
+          <div class="row">Email <input id="custEmail"></div>
+          <button id="btnManual" class="row">Conferma (demo senza pagamento)</button>
+        </div>
+      </div>
+      <div id="msg" style="margin-top:12px; color:#2e7d32;"></div>
+    </div>
+  </div>
+
+  <script>
+    const $ = (q)=>document.querySelector(q);
+    const dateInput = $('#date');
+    dateInput.value = new Date().toISOString().slice(0,10);
+    let availability = [];
+    let selected = null;
+    let holdId = null;
+
+    async function load() {
+      const d = dateInput.value;
+      const res = await fetch(`/availability?date=${d}`);
+      availability = await res.json();
+      draw();
+    }
+
+    function draw() {
+      const g = $('#umbrellas');
+      g.innerHTML = '';
+      availability.forEach(u => {
+        const color = u.status === 'free' ? '#4caf50' : u.status === 'held' ? '#ffb300' : '#f44336';
+        g.insertAdjacentHTML('beforeend', `
+          <g class="umbrella" data-id="${u.id}" data-zone="${u.zoneId || ''}" transform="translate(${u.x},${u.y})" style="cursor:pointer;">
+            <use href="#umb" fill="${color}" />
+            <text y="6" x="-14" font-size="10" fill="#000">${u.row}-${u.col}</text>
+          </g>
+        `);
+      });
+    }
+
+    $('#beachMap').addEventListener('click', async (e) => {
+      const g = e.target.closest('.umbrella');
+      if (!g) return;
+      const id = Number(g.dataset.id);
+      const u = availability.find(x => x.id === id);
+      selected = u;
+      $('#selected').innerHTML = \`Ombrellone \${u.code} (zona: \${u.zone || '-'}) — Stato: <span class="badge \${u.status}">\${u.status}</span>\`;
+      $('#actions').style.display = u.status === 'free' ? 'block' : 'none';
+      $('#holdInfo').style.display = 'none';
+      holdId = null;
+      $('#msg').textContent = '';
+      const d = dateInput.value;
+      const q = await (await fetch('/pricing/quote', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ date: d, zoneId: u.zoneId })})).json();
+      $('#price').textContent = 'Prezzo: € ' + (q/100).toFixed(2);
+    });
+
+    $('#refresh').addEventListener('click', load);
+
+    $('#btnHold').addEventListener('click', async () => {
+      if (!selected) return;
+      const d = dateInput.value;
+      const res = await fetch('/hold', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date: d, umbrellaId: selected.id, minutes: 10 })
+      });
+      if (!res.ok) { alert('Non disponibile'); await load(); return; }
+      const data = await res.json();
+      holdId = data.id;
+      $('#holdInfo').style.display = 'block';
+      $('#msg').textContent = 'Hai 10 minuti per confermare.';
+      await load();
+    });
+
+    $('#btnManual').addEventListener('click', async () => {
+      const name = $('#custName').value.trim();
+      const email = $('#custEmail').value.trim();
+      if (!name || !email) { alert('Completa i campi'); return; }
+      const res = await fetch('/book', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ holdId, customerName: name, customerEmail: email })
+      });
+      if (!res.ok) { alert('Errore nella conferma'); return; }
+      $('#msg').textContent = 'Prenotazione confermata!';
+      await load();
+    });
+
+    load();
+  </script>
+</body>
+</html>
